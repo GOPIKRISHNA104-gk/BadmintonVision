@@ -1,0 +1,12 @@
+# Ignore unnecessary files for Vercel deployment
+fastapi_backend/venv/
+fastapi_backend/__pycache__/
+fastapi_backend/**/__pycache__/
+fastapi_backend/*.db
+docs/
+*.pyc
+.git/
+node_modules/
+dist/
+*.md
+!README.md

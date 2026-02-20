@@ -1,0 +1,3 @@
+# Vercel Python Serverless Function Dependencies (Minimal)
+fastapi==0.109.0
+pydantic==2.6.0

@@ -68,6 +68,12 @@ function getDeploymentUrl(): string | null {
     return url;
   }
 
+  if (process.env.VERCEL_URL) {
+    const url = `https://${process.env.VERCEL_URL}`;
+    log('[meta-images] using vercel domain:', url);
+    return url;
+  }
+
   return null;
 }
 
