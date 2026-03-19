@@ -27,6 +27,16 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     
+    # AI/ML API KEYS (Added for v3.0)
+    ROBOFLOW_API_KEY: str = ""
+    WANDB_API_KEY: str = ""
+    NVIDIA_NGC_API_KEY: str = ""
+    NVIDIA_API_KEY: str = ""
+    SPORTS_DATA_API_KEY: str = ""
+    PINECONE_API_KEY: str = ""
+    VITE_API_URL: str = ""
+    DEBUG: bool = True
+    
     # CORS
     BACKEND_CORS_ORIGINS: List[str] = [
         "http://localhost:5173",
@@ -48,5 +58,6 @@ class Settings(BaseSettings):
     class Config:
         case_sensitive = True
         env_file = ".env"
+        extra = "allow"
 
 settings = Settings()

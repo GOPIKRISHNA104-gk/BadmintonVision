@@ -12,7 +12,7 @@ import {
   CheckCircle2, Loader2, Camera, Cpu, Globe, Bell, Shield, FlaskConical,
   RefreshCw, Info, HelpCircle, Smartphone, Sliders, Palette, Search,
   Video, Link, MonitorPlay, StopCircle, Crosshair, TrendingUp, BarChart3,
-  AlertCircle, X, CircleDot
+  AlertCircle, X, CircleDot, MessageSquare, Send
 } from 'lucide-react';
 
 // --- Theme Constants ---
@@ -1532,6 +1532,156 @@ const PlayerReport = () => (
 
 // --- Main App Logic ---
 
+// --- ChatBot Component ---
+
+const ChatBot = () => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [messages, setMessages] = useState<{ role: 'user' | 'bot'; content: string }[]>([
+    { role: 'bot', content: "Hello! I'm your AI Badminton Coach. Ask me anything about the game, tactics, or your performance!" }
+  ]);
+  const [input, setInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
+
+  const handleSend = async () => {
+    if (!input.trim()) return;
+
+    const userMessage = input.trim();
+    setInput('');
+    setMessages(prev => [...prev, { role: 'user', content: userMessage }]);
+    setIsLoading(true);
+
+    try {
+      const response = await fetch(`${API_BASE}/chat/message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: userMessage }),
+      });
+
+      if (!response.body) throw new Error('No response body');
+      
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let botResponse = '';
+
+      setMessages(prev => [...prev, { role: 'bot', content: '' }]);
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        botResponse += chunk;
+        setMessages(prev => {
+          const newMessages = [...prev];
+          newMessages[newMessages.length - 1].content = botResponse;
+          return newMessages;
+        });
+      }
+    } catch (error) {
+      console.error('Chat error:', error);
+      setMessages(prev => [...prev, { role: 'bot', content: "Sorry, I'm having trouble connecting right now. Please try again later." }]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="fixed bottom-8 right-8 z-[100]">
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            className="absolute bottom-20 right-0 w-[400px] h-[600px] bg-[#0B1220]/95 backdrop-blur-2xl border border-white/10 rounded-[32px] shadow-[0_20px_50px_rgba(0,0,0,0.5)] overflow-hidden flex flex-col"
+          >
+            {/* Header */}
+            <div className="p-6 border-bottom border-white/5 bg-gradient-to-r from-[#22E58A]/10 to-[#18D2FF]/10 flex items-center justify-between">
+              <div className="flex items-center space-x-3">
+                <div className="p-2 bg-[#22E58A]/20 rounded-xl">
+                  <Zap className="w-5 h-5 text-[#22E58A]" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-white uppercase tracking-widest">AI Master Coach</h3>
+                  <div className="flex items-center space-x-1.5 pt-0.5">
+                    <span className="w-1.5 h-1.5 bg-[#22E58A] rounded-full animate-pulse" />
+                    <span className="text-[9px] font-bold text-[#22E58A] uppercase tracking-wider">Online</span>
+                  </div>
+                </div>
+              </div>
+              <button onClick={() => setIsOpen(false)} className="p-2 hover:bg-white/5 rounded-lg transition-colors">
+                <X className="w-5 h-5 text-slate-500" />
+              </button>
+            </div>
+
+            {/* Messages */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-6 scrollbar-hide">
+              {messages.map((m, i) => (
+                <motion.div
+                  initial={{ opacity: 0, x: m.role === 'user' ? 10 : -10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  key={i}
+                  className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div className={`max-w-[85%] p-4 rounded-2xl text-sm leading-relaxed ${
+                    m.role === 'user' 
+                      ? 'bg-[#18D2FF] text-black font-medium rounded-tr-none' 
+                      : 'bg-white/5 border border-white/10 text-slate-200 rounded-tl-none'
+                  }`}>
+                    {m.content}
+                  </div>
+                </motion.div>
+              ))}
+              <div ref={messagesEndRef} />
+            </div>
+
+            {/* Input */}
+            <div className="p-6 border-t border-white/5 bg-black/20">
+              <div className="relative">
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyPress={(e) => e.key === 'Enter' && handleSend()}
+                  placeholder="Ask about your game..."
+                  className="w-full bg-white/5 border border-white/10 rounded-2xl py-4 pl-6 pr-14 text-sm text-white placeholder:text-slate-600 outline-none focus:border-[#22E58A]/50 transition-all"
+                />
+                <button
+                  onClick={handleSend}
+                  disabled={isLoading || !input.trim()}
+                  className="absolute right-2 top-2 p-2.5 bg-[#22E58A] text-black rounded-xl shadow-lg hover:scale-105 active:scale-95 transition-all disabled:opacity-50 disabled:scale-100"
+                >
+                  {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+                </button>
+              </div>
+              <p className="text-[10px] text-center text-slate-600 mt-4 font-bold uppercase tracking-widest">Powered by NVIDIA Gemma 2</p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <motion.button
+        whileHover={{ scale: 1.05 }}
+        whileTap={{ scale: 0.95 }}
+        onClick={() => setIsOpen(!isOpen)}
+        className={`w-16 h-16 rounded-full flex items-center justify-center shadow-2xl transition-all ${
+          isOpen ? 'bg-white/10 border border-white/20' : 'bg-[#22E58A] text-black shadow-[0_15px_30px_rgba(34,229,138,0.3)]'
+        }`}
+      >
+        {isOpen ? <X className="w-8 h-8" /> : <MessageSquare className="w-8 h-8" />}
+      </motion.button>
+    </div>
+  );
+};
+
 export default function App() {
   const [appState, setAppState] = useState('splash');
   const [activeTab, setActiveTab] = useState('coach');
@@ -1646,6 +1796,7 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+      <ChatBot />
     </div>
   );
 }
