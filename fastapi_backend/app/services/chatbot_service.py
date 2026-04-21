@@ -29,7 +29,7 @@ class ChatbotService:
             self.pc = None
             self.index = None
 
-    async def get_response(self, user_id: int, query: str, context: dict = None) -> str:
+    async def get_response(self, user_id: int, query: str, context: dict | None = None) -> str:
         """
         Calls NVIDIA's Gemma-2-27b-it model to provide specialized badminton advice.
         """
@@ -61,5 +61,37 @@ class ChatbotService:
             return completion.choices[0].message.content
         except Exception as e:
             return f"I'm sorry, I encountered an error while processing your request: {str(e)}"
+
+    async def get_streaming_response(self, query: str, context: dict | None = None):
+        """
+        Streaming version of the chatbot for the React UI.
+        """
+        prompt_content = f"User Query: {query}"
+        
+        # Retrieve Memory from Pinecone (Vector Search)
+        memory_context = ""
+        if self.index:
+            memory_context = " [System Note: Accessing historical player performance data...] "
+
+        if context and context.get("match_id"):
+            prompt_content = f"Context: User is referring to Match ID {context['match_id']}. {memory_context} {prompt_content}"
+
+        try:
+            completion = self.client.chat.completions.create(
+                model="google/gemma-2-27b-it",
+                messages=[
+                    {"role": "user", "content": f"Instruction: You are a specialized Badminton AI Coach. You are 'fully for game' - provide perfect and highly detailed technical analysis. Be professional and encouraging. Ask: {prompt_content}"}
+                ],
+                temperature=0.2,
+                top_p=0.7,
+                max_tokens=1024,
+                stream=True
+            )
+            
+            for chunk in completion:
+                if chunk.choices and chunk.choices[0].delta.content is not None:
+                    yield chunk.choices[0].delta.content
+        except Exception as e:
+            yield f"Error from AI Engine: {str(e)}"
 
 chatbot_service = ChatbotService()

@@ -24,3 +24,4 @@ python-dotenv==1.0.0
 wandb==0.16.2
 roboflow==1.1.16
 pinecone-client==3.0.1
+yt-dlp==2023.12.30

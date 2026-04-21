@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional
 from app.api.deps import get_current_user
@@ -26,3 +27,15 @@ async def ask_coach(
         context={"match_id": request.match_context_id}
     )
     return ChatResponse(response=response_text)
+
+# Unauthenticated streaming endpoint for compatibility with the frontend React UI
+@router.post("/message")
+async def chat_message(request: ChatRequest):
+    return StreamingResponse(
+        chatbot_service.get_streaming_response(
+            query=request.query,
+            context={"match_id": request.match_context_id}
+        ),
+        media_type="text/plain"
+    )
+

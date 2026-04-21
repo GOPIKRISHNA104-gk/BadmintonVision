@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { jsPDF } from 'jspdf';
+import 'jspdf-autotable';
+import html2canvas from 'html2canvas';
 import {
   LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   BarChart, Bar, Radar, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Cell,
@@ -23,6 +26,98 @@ const COLORS = {
   purple: '#9B5CFF',
   card: 'rgba(255, 255, 255, 0.03)',
   border: 'rgba(255, 255, 255, 0.08)',
+};
+
+const exportToPDF = async (elementId: string, filename: string) => {
+  const element = document.getElementById(elementId);
+  if (!element) return;
+  
+  try {
+    const canvas = await html2canvas(element, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#060B14'
+    });
+    
+    const imgData = canvas.toDataURL('image/png');
+    const pdf = new jsPDF({
+      orientation: 'landscape',
+      unit: 'mm',
+      format: 'a4'
+    });
+    
+    const pdfWidth = pdf.internal.pageSize.getWidth();
+    const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+    
+    pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+    pdf.save(filename);
+  } catch (error) {
+    console.error('Error generating PDF:', error);
+  }
+};
+
+const generateDataDrivenPDF = (data: any, defaultFilename: string) => {
+  const doc = new jsPDF() as any;
+  const summary = data?.summary || {};
+  const video = data?.video || {};
+
+  doc.setFontSize(22);
+  doc.setTextColor(24, 210, 255);
+  doc.text('BadmintonVision - Analytical Match Report', 14, 22);
+
+  doc.setFontSize(14);
+  doc.setTextColor(34, 229, 138);
+  doc.text('Video & Processing Overview', 14, 35);
+  
+  doc.autoTable({
+    startY: 40,
+    head: [['Metric', 'Value']],
+    body: [
+      ['Duration (s)', video.duration_s ? video.duration_s.toFixed(2) : '0'],
+      ['Frames Analyzed', video.analyzed_frames || 0],
+      ['Resolution', `${video.resolution?.w || 0}x${video.resolution?.h || 0}`],
+      ['FPS', video.fps ? video.fps.toFixed(1) : '0'],
+    ],
+    theme: 'grid',
+    headStyles: { fillColor: [24, 210, 255] },
+  });
+
+  const nextY = doc.lastAutoTable.finalY + 15;
+  doc.setFontSize(14);
+  doc.setTextColor(34, 229, 138);
+  doc.text('Match Statistics & Detections', 14, nextY);
+
+  doc.autoTable({
+    startY: nextY + 5,
+    head: [['Statistic', 'Value']],
+    body: [
+      ['Average Detection Confidence', summary.avg_confidence ? (summary.avg_confidence * 100).toFixed(1) + '%' : '0%'],
+      ['Total Player Detections', summary.player_detections || 0],
+      ['Total Shuttle Detections', summary.shuttle_detections || 0],
+      ['Shots Classified', summary.shots_classified || 0],
+      ['Maximum Speed (km/h)', summary.max_speed_kmh || 0],
+    ],
+    theme: 'grid',
+    headStyles: { fillColor: [34, 229, 138] },
+  });
+
+  if (summary.shot_distribution) {
+    const finalY = doc.lastAutoTable.finalY + 15;
+    doc.setFontSize(14);
+    doc.setTextColor(155, 92, 255);
+    doc.text('Shot Distribution', 14, finalY);
+
+    const shotBody = Object.entries(summary.shot_distribution).map(([shot, val]) => [shot.replace('_', ' ').toUpperCase(), `${val}%`]);
+    doc.autoTable({
+      startY: finalY + 5,
+      head: [['Shot Type', 'Percentage']],
+      body: shotBody,
+      theme: 'grid',
+      headStyles: { fillColor: [155, 92, 255] },
+    });
+  }
+
+  doc.save(defaultFilename);
 };
 
 // --- Mock Data ---
@@ -819,6 +914,7 @@ const VideoAnalysis = () => {
   const [sessionId] = useState(() => 'session_' + Date.now());
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const animFrameRef = useRef<number>(0);
@@ -889,6 +985,33 @@ const VideoAnalysis = () => {
         const data = JSON.parse(ev.data);
         setLiveResults(prev => [...prev.slice(-50), data]);
         setAnalysisResult(data);
+        
+        // Draw real-time over camera
+        if (overlayCanvasRef.current && videoRef.current) {
+           const ctx = overlayCanvasRef.current.getContext('2d');
+           if (ctx) {
+             overlayCanvasRef.current.width = videoRef.current.videoWidth || 640;
+             overlayCanvasRef.current.height = videoRef.current.videoHeight || 480;
+             ctx.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
+             
+             if (data.players) {
+                data.players.forEach((p: any) => {
+                  const [x, y, w, h] = p.bbox;
+                  ctx.strokeStyle = '#22E58A';
+                  ctx.lineWidth = 3;
+                  ctx.strokeRect(x, y, w, h);
+                });
+             }
+             if (data.shuttlecock?.position) {
+                const sx = data.shuttlecock.position.x * overlayCanvasRef.current.width;
+                const sy = data.shuttlecock.position.y * overlayCanvasRef.current.height;
+                ctx.beginPath();
+                ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+                ctx.fillStyle = '#FF4D6A';
+                ctx.fill();
+             }
+           }
+        }
       } catch { }
     };
 
@@ -922,6 +1045,8 @@ const VideoAnalysis = () => {
 
       if (!res.ok) throw new Error(`Server error: ${res.status}`);
       const data = await res.json();
+      console.log('[BadmintonVision] Analysis result:', data);
+      console.log('[BadmintonVision] Frames count:', data.frames?.length);
       setAnalysisResult(data);
     } catch (e: any) {
       setError(e.message || 'Upload failed');
@@ -1012,7 +1137,7 @@ const VideoAnalysis = () => {
         ))}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8" id="video-analysis-report">
         {/* Left: Input Panel */}
         <div className="lg:col-span-2 space-y-6">
           <Card className="overflow-hidden">
@@ -1025,9 +1150,10 @@ const VideoAnalysis = () => {
                     autoPlay
                     playsInline
                     muted
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain"
                   />
                   <canvas ref={canvasRef} className="hidden" />
+                  <canvas ref={overlayCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none object-contain" />
 
                   {!cameraActive && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-black/60 to-black/80">
@@ -1095,58 +1221,212 @@ const VideoAnalysis = () => {
             {/* Upload Input */}
             {inputMode === 'upload' && (
               <div className="space-y-6">
-                <div className="relative border-2 border-dashed border-white/10 rounded-2xl p-12 text-center hover:border-[#22E58A]/40 transition-all group cursor-pointer bg-white/[0.01] hover:bg-white/[0.03]">
-                  <input
-                    type="file"
-                    className="absolute inset-0 opacity-0 cursor-pointer z-10"
-                    onChange={e => { if (e.target.files?.[0]) { setUploadFile(e.target.files[0]); setAnalysisResult(null); setError(null); } }}
-                    accept="video/*"
-                  />
-                  <div className="pointer-events-none transition-transform group-hover:scale-105 duration-300">
-                    <div className="w-20 h-20 bg-[#22E58A]/10 rounded-full flex items-center justify-center mx-auto mb-6 group-hover:bg-[#22E58A]/20 transition-colors">
-                      <Upload className="w-10 h-10 text-[#22E58A]" />
-                    </div>
-                    {uploadFile ? (
-                      <div>
-                        <p className="text-sm text-white font-bold mb-2">{uploadFile.name}</p>
-                        <p className="text-[10px] text-slate-500 uppercase tracking-widest">{(uploadFile.size / 1024 / 1024).toFixed(2)} MB • Ready to Analyze</p>
-                      </div>
-                    ) : (
-                      <div>
-                        <p className="text-sm text-white font-bold uppercase tracking-wide mb-2">Drop Match Video Here</p>
-                        <p className="text-xs text-slate-500">Supports MP4, MOV, AVI, MKV (Max 500MB)</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {uploadFile && (
-                  <button
-                    onClick={handleUpload}
-                    disabled={isAnalyzing}
-                    className="w-full py-5 bg-[#22E58A] text-black font-black uppercase text-xs tracking-[0.2em] rounded-2xl shadow-[0_15px_40px_rgba(34,229,138,0.2)] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center space-x-3 disabled:opacity-50"
-                  >
-                    {isAnalyzing ? (
-                      <><Loader2 className="w-4 h-4 animate-spin" /><span>Analyzing Video...</span></>
-                    ) : (
-                      <><Crosshair className="w-4 h-4" /><span>Analyze Video</span></>
-                    )}
-                  </button>
-                )}
-
-                {isAnalyzing && (
-                  <div className="space-y-3">
-                    <div className="flex justify-between text-[10px] font-black uppercase tracking-widest">
-                      <span className="text-slate-400">Processing</span>
-                      <span className="text-[#22E58A]">{uploadProgress.toFixed(0)}%</span>
-                    </div>
-                    <div className="h-2 bg-white/5 rounded-full overflow-hidden">
-                      <motion.div
-                        className="h-full bg-gradient-to-r from-[#22E58A] to-[#18D2FF] rounded-full"
-                        animate={{ width: `${uploadProgress}%` }}
-                        transition={{ duration: 0.3 }}
+                {!analysisResult?.frames ? (
+                  <>
+                    <div className="relative border-2 border-dashed border-white/10 rounded-2xl p-12 text-center hover:border-[#22E58A]/40 transition-all group cursor-pointer bg-white/[0.01] hover:bg-white/[0.03]">
+                      <input
+                        type="file"
+                        className="absolute inset-0 opacity-0 cursor-pointer z-10"
+                        onChange={e => { if (e.target.files?.[0]) { setUploadFile(e.target.files[0]); setAnalysisResult(null); setError(null); } }}
+                        accept="video/*"
                       />
+                      <div className="pointer-events-none transition-transform group-hover:scale-105 duration-300">
+                        <div className="w-20 h-20 bg-[#22E58A]/10 rounded-full flex items-center justify-center mx-auto mb-6 group-hover:bg-[#22E58A]/20 transition-colors">
+                          <Upload className="w-10 h-10 text-[#22E58A]" />
+                        </div>
+                        {uploadFile ? (
+                          <div>
+                            <p className="text-sm text-white font-bold mb-2">{uploadFile.name}</p>
+                            <p className="text-[10px] text-slate-500 uppercase tracking-widest">{(uploadFile.size / 1024 / 1024).toFixed(2)} MB • Ready to Analyze</p>
+                          </div>
+                        ) : (
+                          <div>
+                            <p className="text-sm text-white font-bold uppercase tracking-wide mb-2">Drop Match Video Here</p>
+                            <p className="text-xs text-slate-500">Supports MP4, MOV, AVI, MKV (Max 500MB)</p>
+                          </div>
+                        )}
+                      </div>
                     </div>
+
+                    {uploadFile && (
+                      <button
+                        onClick={handleUpload}
+                        disabled={isAnalyzing}
+                        className="w-full py-5 bg-[#22E58A] text-black font-black uppercase text-xs tracking-[0.2em] rounded-2xl shadow-[0_15px_40px_rgba(34,229,138,0.2)] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center space-x-3 disabled:opacity-50"
+                      >
+                        {isAnalyzing ? (
+                          <><Loader2 className="w-4 h-4 animate-spin" /><span>Analyzing Video...</span></>
+                        ) : (
+                          <><Crosshair className="w-4 h-4" /><span>Analyze Video</span></>
+                        )}
+                      </button>
+                    )}
+
+                    {isAnalyzing && (
+                      <div className="space-y-3">
+                        <div className="flex justify-between text-[10px] font-black uppercase tracking-widest">
+                          <span className="text-slate-400">Processing</span>
+                          <span className="text-[#22E58A]">{uploadProgress.toFixed(0)}%</span>
+                        </div>
+                        <div className="h-2 bg-white/5 rounded-full overflow-hidden">
+                          <motion.div
+                            className="h-full bg-gradient-to-r from-[#22E58A] to-[#18D2FF] rounded-full"
+                            animate={{ width: `${uploadProgress}%` }}
+                            transition={{ duration: 0.3 }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="relative aspect-video bg-black rounded-2xl overflow-hidden border border-white/10">
+                    <video
+                      src={URL.createObjectURL(uploadFile!)}
+                      autoPlay
+                      loop
+                      playsInline
+                      controls
+                      className="w-full h-full object-contain"
+                      onTimeUpdate={(e) => {
+                        if (!overlayCanvasRef.current) return;
+                        const video = e.currentTarget;
+                        const canvas = overlayCanvasRef.current;
+                        const fps = analysisResult.video?.fps || 30;
+                        const targetFrameIdx = Math.floor(video.currentTime * fps);
+                        
+                        let bestFrame = analysisResult.frames[0];
+                        for (const f of analysisResult.frames) {
+                            if (f.frame <= targetFrameIdx) bestFrame = f;
+                            else break;
+                        }
+                        
+                        const ctx = canvas.getContext('2d');
+                        if (ctx && bestFrame) {
+                            canvas.width = video.videoWidth || 640;
+                            canvas.height = video.videoHeight || 480;
+                            ctx.clearRect(0, 0, canvas.width, canvas.height);
+                            
+                            const playerColors = ['#22E58A', '#18D2FF', '#9B5CFF', '#FFD700'];
+                            
+                            // Draw players
+                            if (bestFrame.players) {
+                                bestFrame.players.forEach((p: any, idx: number) => {
+                                    const [x, y, w, h] = p.bbox;
+                                    const color = playerColors[idx % playerColors.length];
+                                    const conf = p.confidence || p.pose_confidence || 0;
+                                    
+                                    // Bounding box with rounded corners effect
+                                    ctx.strokeStyle = color;
+                                    ctx.lineWidth = 2;
+                                    ctx.strokeRect(x, y, w, h);
+                                    
+                                    // Corner accents for premium look
+                                    const cornerLen = Math.min(20, w / 4, h / 4);
+                                    ctx.lineWidth = 4;
+                                    ctx.strokeStyle = color;
+                                    // Top-left
+                                    ctx.beginPath(); ctx.moveTo(x, y + cornerLen); ctx.lineTo(x, y); ctx.lineTo(x + cornerLen, y); ctx.stroke();
+                                    // Top-right
+                                    ctx.beginPath(); ctx.moveTo(x + w - cornerLen, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + cornerLen); ctx.stroke();
+                                    // Bottom-left
+                                    ctx.beginPath(); ctx.moveTo(x, y + h - cornerLen); ctx.lineTo(x, y + h); ctx.lineTo(x + cornerLen, y + h); ctx.stroke();
+                                    // Bottom-right
+                                    ctx.beginPath(); ctx.moveTo(x + w - cornerLen, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - cornerLen); ctx.stroke();
+                                    
+                                    // Label background
+                                    const label = `Player ${p.id || idx + 1}  ${(conf * 100).toFixed(0)}%`;
+                                    ctx.font = '600 14px Inter, system-ui, sans-serif';
+                                    const textWidth = ctx.measureText(label).width;
+                                    const labelY = Math.max(22, y - 6);
+                                    
+                                    ctx.fillStyle = color + 'CC';
+                                    ctx.fillRect(x, labelY - 16, textWidth + 12, 22);
+                                    
+                                    ctx.fillStyle = '#000';
+                                    ctx.fillText(label, x + 6, labelY);
+                                    
+                                    // Court position tag (small, below box)
+                                    if (p.court_position) {
+                                        ctx.font = '500 11px Inter, system-ui, sans-serif';
+                                        const posLabel = p.court_position.replace('_', ' ');
+                                        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+                                        ctx.fillRect(x, y + h + 2, ctx.measureText(posLabel).width + 8, 16);
+                                        ctx.fillStyle = color;
+                                        ctx.fillText(posLabel, x + 4, y + h + 14);
+                                    }
+                                    
+                                    // Draw movement trail (shows where the player has moved)
+                                    if (p.trail && p.trail.length > 1) {
+                                        ctx.beginPath();
+                                        ctx.moveTo(
+                                            p.trail[0].cx * canvas.width,
+                                            p.trail[0].cy * canvas.height
+                                        );
+                                        for (let ti = 1; ti < p.trail.length; ti++) {
+                                            ctx.lineTo(
+                                                p.trail[ti].cx * canvas.width,
+                                                p.trail[ti].cy * canvas.height
+                                            );
+                                        }
+                                        ctx.strokeStyle = color + '80';
+                                        ctx.lineWidth = 2;
+                                        ctx.setLineDash([3, 3]);
+                                        ctx.stroke();
+                                        ctx.setLineDash([]);
+                                        
+                                        // Small dots at each trail position
+                                        p.trail.forEach((tp: any) => {
+                                            ctx.beginPath();
+                                            ctx.arc(tp.cx * canvas.width, tp.cy * canvas.height, 3, 0, Math.PI * 2);
+                                            ctx.fillStyle = color + '60';
+                                            ctx.fill();
+                                        });
+                                    }
+                                });
+                            }
+                            // Draw shuttlecock (only if confident)
+                            if (bestFrame.shuttlecock?.position && bestFrame.shuttlecock.confidence > 0.15) {
+                                const sx = bestFrame.shuttlecock.position.x * canvas.width;
+                                const sy = bestFrame.shuttlecock.position.y * canvas.height;
+                                
+                                // Glow effect
+                                ctx.shadowColor = '#FF4D6A';
+                                ctx.shadowBlur = 15;
+                                ctx.beginPath();
+                                ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+                                ctx.fillStyle = '#FF4D6A';
+                                ctx.fill();
+                                ctx.shadowBlur = 0;
+                                
+                                ctx.strokeStyle = '#FFF';
+                                ctx.lineWidth = 2;
+                                ctx.stroke();
+                                
+                                // Shuttle label
+                                ctx.font = '600 11px Inter, system-ui, sans-serif';
+                                ctx.fillStyle = 'rgba(255,77,106,0.85)';
+                                ctx.fillRect(sx + 10, sy - 8, 50, 16);
+                                ctx.fillStyle = '#FFF';
+                                ctx.fillText('Shuttle', sx + 14, sy + 4);
+                                
+                                // Draw trail
+                                if (bestFrame.shuttlecock.trail && bestFrame.shuttlecock.trail.length > 1) {
+                                    ctx.beginPath();
+                                    ctx.moveTo(bestFrame.shuttlecock.trail[0].x * canvas.width, bestFrame.shuttlecock.trail[0].y * canvas.height);
+                                    bestFrame.shuttlecock.trail.forEach((t: any) => {
+                                        ctx.lineTo(t.x * canvas.width, t.y * canvas.height);
+                                    });
+                                    ctx.strokeStyle = '#FF4D6A';
+                                    ctx.lineWidth = 2;
+                                    ctx.setLineDash([4, 4]);
+                                    ctx.stroke();
+                                    ctx.setLineDash([]);
+                                }
+                            }
+                        }
+                      }}
+                    />
+                    <canvas ref={overlayCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none object-contain" />
                   </div>
                 )}
               </div>
@@ -1445,6 +1725,30 @@ const VideoAnalysis = () => {
             <button
               onClick={() => {
                 if (lastResult) {
+                  exportToPDF('video-analysis-report', `BadmintonVision_Analysis_${Date.now()}.pdf`);
+                }
+              }}
+              disabled={!lastResult}
+              className="w-full py-3.5 bg-[#22E58A] text-black rounded-xl text-[10px] font-black uppercase tracking-widest hover:brightness-110 active:scale-95 transition-all flex items-center justify-center space-x-2 disabled:opacity-30"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export PDF Report</span>
+            </button>
+            <button
+              onClick={() => {
+                if (lastResult) {
+                  generateDataDrivenPDF(lastResult, `BadmintonVision_DataReport_${Date.now()}.pdf`);
+                }
+              }}
+              disabled={!lastResult}
+              className="w-full py-3.5 bg-white/10 border border-[#18D2FF]/30 rounded-xl text-[10px] font-black uppercase tracking-widest text-[#18D2FF] hover:bg-white/20 transition-all flex items-center justify-center space-x-2 disabled:opacity-30"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Export Old Data Report (PDF)</span>
+            </button>
+            <button
+              onClick={() => {
+                if (lastResult) {
                   const blob = new Blob([JSON.stringify(lastResult, null, 2)], { type: 'application/json' });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
@@ -1453,10 +1757,10 @@ const VideoAnalysis = () => {
                 }
               }}
               disabled={!lastResult}
-              className="w-full py-3.5 bg-[#22E58A] text-black rounded-xl text-[10px] font-black uppercase tracking-widest hover:brightness-110 active:scale-95 transition-all flex items-center justify-center space-x-2 disabled:opacity-30"
+              className="w-full py-3.5 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-300 hover:bg-white/10 transition-all flex items-center justify-center space-x-2 disabled:opacity-30"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Export Report</span>
+              <span>Export Raw Data (JSON)</span>
             </button>
           </Card>
         </div>
@@ -1466,7 +1770,16 @@ const VideoAnalysis = () => {
 };
 
 const PlayerReport = () => (
-  <div className="space-y-10">
+  <div className="space-y-10" id="player-report">
+    <div className="flex justify-end">
+      <button
+        onClick={() => exportToPDF('player-report', `Player_Report_${Date.now()}.pdf`)}
+        className="px-6 py-3 bg-[#22E58A] text-black rounded-xl text-[10px] font-black uppercase tracking-widest hover:brightness-110 active:scale-95 transition-all flex items-center justify-center space-x-2"
+      >
+        <Download className="w-3.5 h-3.5" />
+        <span>Export PDF Report</span>
+      </button>
+    </div>
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
       <Card className="flex flex-col items-center justify-center py-12 bg-white/[0.02] border-white/10 overflow-visible">
         <div className="text-center mb-10">
