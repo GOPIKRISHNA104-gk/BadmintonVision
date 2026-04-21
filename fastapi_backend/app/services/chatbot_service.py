@@ -48,7 +48,7 @@ class ChatbotService:
                 prompt_content = f"Context: User is referring to Match ID {context['match_id']}. {memory_context} {prompt_content}"
 
             completion = self.client.chat.completions.create(
-                model="google/gemma-2-27b-it",
+                model="meta/llama-3.1-70b-instruct",
                 messages=[
                     {"role": "user", "content": f"Instruction: You are a specialized Badminton AI Coach. You are 'fully for game' - provide perfect and highly detailed technical analysis. Be professional and encouraging. Ask: {prompt_content}"}
                 ],
@@ -78,7 +78,7 @@ class ChatbotService:
 
         try:
             completion = self.client.chat.completions.create(
-                model="google/gemma-2-27b-it",
+                model="meta/llama-3.1-70b-instruct",
                 messages=[
                     {"role": "user", "content": f"Instruction: You are a specialized Badminton AI Coach. You are 'fully for game' - provide perfect and highly detailed technical analysis. Be professional and encouraging. Ask: {prompt_content}"}
                 ],
